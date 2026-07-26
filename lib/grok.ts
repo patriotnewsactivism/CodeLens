@@ -2,19 +2,29 @@
  * Server-only xAI Responses API helper.
  * NEVER import this module from client components.
  */
+import "@/lib/server-only";
 
 const XAI_RESPONSES_URL = "https://api.x.ai/v1/responses";
 const MODEL = "grok-4.5";
+const TIMEOUT_MS = 60_000;
+
+export type GrokErrorCode =
+  | "missing_api_key"
+  | "upstream_http"
+  | "upstream_timeout"
+  | "unknown";
 
 export class GrokError extends Error {
   status: number;
   safeMessage: string;
+  code: GrokErrorCode;
 
-  constructor(status: number, safeMessage: string) {
+  constructor(status: number, safeMessage: string, code: GrokErrorCode = "unknown") {
     super(safeMessage);
     this.name = "GrokError";
     this.status = status;
     this.safeMessage = safeMessage;
+    this.code = code;
   }
 }
 
@@ -57,7 +67,10 @@ export function extractOutputText(data: unknown): string {
       for (const block of content) {
         if (!block || typeof block !== "object") continue;
         const b = block as Record<string, unknown>;
-        if (b.type === "output_text" && typeof b.text === "string") {
+        if (
+          (b.type === "output_text" || b.type === "text") &&
+          typeof b.text === "string"
+        ) {
           parts.push(b.text);
         }
       }
@@ -81,10 +94,12 @@ function sanitizeErrorText(text: string): string {
  */
 export async function callGrok(input: string): Promise<string> {
   if (!isApiKeyConfigured()) {
-    throw new GrokError(503, missingKeyMessage());
+    throw new GrokError(503, missingKeyMessage(), "missing_api_key");
   }
 
   const apiKey = process.env.XAI_API_KEY!.trim();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
   let response: Response;
   try {
@@ -97,13 +112,26 @@ export async function callGrok(input: string): Promise<string> {
       body: JSON.stringify({
         model: MODEL,
         input,
-        // Discourage tool/search side-effects for deterministic code analysis
         temperature: 0.2,
       }),
+      signal: controller.signal,
     });
   } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new GrokError(
+        504,
+        "xAI API request timed out after 60 seconds. Try again with a smaller file or fewer tasks.",
+        "upstream_timeout"
+      );
+    }
     const msg = err instanceof Error ? err.message : "Network error";
-    throw new GrokError(502, `Failed to reach xAI API: ${sanitizeErrorText(msg)}`);
+    throw new GrokError(
+      502,
+      `Failed to reach xAI API: ${sanitizeErrorText(msg)}`,
+      "upstream_http"
+    );
+  } finally {
+    clearTimeout(timer);
   }
 
   const rawBody = await response.text();
@@ -124,14 +152,13 @@ export async function callGrok(input: string): Promise<string> {
     } catch {
       if (rawBody) detail = `${detail}: ${sanitizeErrorText(rawBody)}`;
     }
-    throw new GrokError(response.status, detail);
+    throw new GrokError(response.status, detail, "upstream_http");
   }
 
   let data: unknown;
   try {
     data = JSON.parse(rawBody);
   } catch {
-    // Rare: non-JSON success body — treat as plain text
     return rawBody;
   }
 
@@ -139,7 +166,8 @@ export async function callGrok(input: string): Promise<string> {
   if (!text) {
     throw new GrokError(
       502,
-      "xAI API returned an empty response (no output_text)."
+      "xAI API returned an empty response (no output_text).",
+      "upstream_http"
     );
   }
   return text;
@@ -151,6 +179,7 @@ export function buildAnalysisPrompt(opts: {
   filename?: string;
   tasks: string[];
   files?: Array<{ path: string; language: string; content: string }>;
+  repoMode?: boolean;
 }): string {
   const taskSet = new Set(opts.tasks);
 
@@ -158,8 +187,14 @@ export function buildAnalysisPrompt(opts: {
   const includeBugs = taskSet.has("fixBugs");
   const includeTests = taskSet.has("generateTests");
   const includeImprovements = taskSet.has("suggestImprovements");
+  const includeRepoSummary = Boolean(opts.repoMode);
 
   const schemaParts: string[] = [];
+  if (includeRepoSummary) {
+    schemaParts.push(
+      `  "repo_summary": "high-level summary of the codebase structure, purpose, and notable risks"`
+    );
+  }
   if (includeExplain) {
     schemaParts.push(`  "explanation": "plain-English explanation of the code"`);
   }
@@ -183,6 +218,11 @@ export function buildAnalysisPrompt(opts: {
   }
 
   const taskInstructions: string[] = [];
+  if (includeRepoSummary) {
+    taskInstructions.push(
+      "- Repo summary: Summarize the multi-file codebase purpose, structure, entrypoints, and top risks. Put this in repo_summary."
+    );
+  }
   if (includeExplain) {
     taskInstructions.push(
       "- Explain: Write a clear, plain-English explanation of what the code does and how it works."
@@ -190,7 +230,7 @@ export function buildAnalysisPrompt(opts: {
   }
   if (includeBugs) {
     taskInstructions.push(
-      "- Fix Bugs: Identify likely bugs (logic errors, edge cases, off-by-one, null/empty mishandling). List each issue with why it is wrong, and provide fully corrected source in fixed_code. If no bugs, say so in summary and still return fixed_code equal to the original or lightly cleaned."
+      "- Fix Bugs: Identify likely bugs (logic errors, edge cases, off-by-one, null/empty mishandling). List each issue with why it is wrong, and provide fully corrected source in fixed_code. If analyzing multiple files, focus fixed_code on the most critical file and name it in the summary. If no bugs, say so in summary and still return fixed_code equal to the original or lightly cleaned."
     );
   }
   if (includeTests) {
@@ -209,14 +249,14 @@ export function buildAnalysisPrompt(opts: {
     codeSection = opts.files
       .map(
         (f) =>
-          `--- FILE: ${f.path} (${f.language}) ---\n${f.content}\n--- END FILE ---`
+          `// FILE: ${f.path} (${f.language})\n${f.content}\n// END FILE: ${f.path}`
       )
       .join("\n\n");
   } else {
     const label = opts.filename
       ? `${opts.filename} (${opts.language})`
       : opts.language;
-    codeSection = `--- FILE: ${label} ---\n${opts.code}\n--- END FILE ---`;
+    codeSection = `// FILE: ${label}\n${opts.code}\n// END FILE`;
   }
 
   return `You are Code Lens, an expert code analysis assistant powered by grok-4.5.

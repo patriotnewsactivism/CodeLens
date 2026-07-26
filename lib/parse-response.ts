@@ -28,15 +28,15 @@ export function parseAnalysisJson(
   const trimmed = rawText.trim();
   attempts.push(trimmed);
 
-  // Strip ```json ... ``` or ``` ... ```
   const fenced = trimmed
     .replace(/^```(?:json|JSON)?\s*\r?\n?/m, "")
     .replace(/\r?\n?```\s*$/m, "")
     .trim();
   if (fenced !== trimmed) attempts.push(fenced);
 
-  // Also try global fence strip (model may wrap mid-prose)
-  const globalFence = trimmed.replace(/```(?:json|JSON)?\s*([\s\S]*?)```/g, "$1").trim();
+  const globalFence = trimmed
+    .replace(/```(?:json|JSON)?\s*([\s\S]*?)```/g, "$1")
+    .trim();
   if (globalFence !== trimmed && globalFence !== fenced) attempts.push(globalFence);
 
   const first = trimmed.indexOf("{");
@@ -70,6 +70,10 @@ export function parseAnalysisJson(
 
   if (typeof obj.explanation === "string") {
     result.explanation = obj.explanation;
+  }
+
+  if (typeof obj.repo_summary === "string") {
+    result.repo_summary = obj.repo_summary;
   }
 
   if (obj.bug_fixes && typeof obj.bug_fixes === "object") {

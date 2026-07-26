@@ -1,4 +1,8 @@
-export type TaskId = "explain" | "fixBugs" | "generateTests" | "suggestImprovements";
+export type TaskId =
+  | "explain"
+  | "fixBugs"
+  | "generateTests"
+  | "suggestImprovements";
 
 export interface TaskConfig {
   id: TaskId;
@@ -60,6 +64,22 @@ export interface AnalysisResult {
   bug_fixes?: BugFixes;
   tests?: TestsResult;
   improvements?: string[];
+  repo_summary?: string;
+}
+
+export type ErrorCode =
+  | "missing_api_key"
+  | "bad_request"
+  | "upstream_http"
+  | "upstream_timeout"
+  | "parse_error"
+  | "unknown";
+
+export interface AnalyzeError {
+  code: ErrorCode;
+  message: string;
+  status?: number;
+  rawText?: string;
 }
 
 export interface AnalyzeRequest {
@@ -67,8 +87,9 @@ export interface AnalyzeRequest {
   language: string;
   filename?: string;
   tasks: TaskId[];
-  /** When analyzing whole codebase without a single file selected */
+  /** Multi-file payload used only in repo mode */
   files?: Array<{ path: string; language: string; content: string }>;
+  repoMode?: boolean;
 }
 
 export type AnalyzeResponse =
@@ -80,7 +101,7 @@ export type AnalyzeResponse =
     }
   | {
       ok: false;
-      error: string;
+      error: AnalyzeError | string;
       status?: number;
       rawText?: string;
       parseError?: boolean;
@@ -89,4 +110,28 @@ export type AnalyzeResponse =
 export interface UploadNotice {
   type: "skipped" | "truncated" | "info";
   message: string;
+}
+
+/** Per-task panel state for parallel analysis (v1.1+) */
+export type PanelStatus = "idle" | "loading" | "success" | "error";
+
+export interface TaskPanelState {
+  status: PanelStatus;
+  result?: AnalysisResult;
+  error?: string;
+  rawText?: string;
+  parseError?: boolean;
+}
+
+export interface HistoryEntry {
+  id: string;
+  timestamp: number;
+  filename: string;
+  language: string;
+  tasks: TaskId[];
+  result?: AnalysisResult;
+  error?: string;
+  codeHash: string;
+  code?: string;
+  repoMode?: boolean;
 }

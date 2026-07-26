@@ -5,28 +5,15 @@ import { CodeBlock } from "./CodeBlock";
 
 interface CodeViewerProps {
   file: CodeFile | null;
-  multiFileCount?: number;
 }
 
-export function CodeViewer({ file, multiFileCount = 0 }: CodeViewerProps) {
+export function CodeViewer({ file }: CodeViewerProps) {
   if (!file) {
     return (
       <div className="code-viewer empty">
         <div className="pane-empty">
-          {multiFileCount > 0 ? (
-            <>
-              <p>Whole codebase selected</p>
-              <span>
-                {multiFileCount} file{multiFileCount === 1 ? "" : "s"} will be
-                sent together on Analyze. Pick a file to preview its source.
-              </span>
-            </>
-          ) : (
-            <>
-              <p>No file selected</p>
-              <span>Load a sample or drop source files to begin</span>
-            </>
-          )}
+          <p>Select a file or load a sample</p>
+          <span>Drop source files, import from GitHub, or try a built-in sample</span>
         </div>
       </div>
     );
