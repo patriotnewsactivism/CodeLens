@@ -1,0 +1,26 @@
+{
+  "name": "code-lens",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Code Lens — drop in a codebase and analyze it with grok-4.5",
+  "scripts": {
+    "check-key": "node scripts/check-api-key.js",
+    "dev": "npm run check-key && next dev",
+    "build": "next build",
+    "start": "npm run check-key && next start",
+    "lint": "next lint"
+  },
+  "dependencies": {
+    "next": "^15.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-syntax-highlighter": "^15.6.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/react-syntax-highlighter": "^15.5.13",
+    "typescript": "^5.7.0"
+  }
+}
